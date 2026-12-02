@@ -41,7 +41,7 @@ Install or update USCIS Tracker from this checkout on macOS 15 or later. Open **
 Sign in to myUSCIS in Safari and leave the signed-in window open. Run this command from a Terminal window in the project folder:
 
 ```sh
-/bin/zsh ./USCIS-Links-and-Save-v2.command
+/bin/zsh ./check-status.command
 ```
 
 If macOS asks whether Terminal can control Safari, choose **Allow**. Each registered case opens two tabs, one for details and one for status. Once all responses are valid, the command saves a single TXT on your Desktop, closes the tabs it opened, and imports the same batch into **Overview**. Only run the command when you want to refresh your cases. The Desktop export contains your case data and belongs in local storage.
