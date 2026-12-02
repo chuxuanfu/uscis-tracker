@@ -1,6 +1,6 @@
 # USCIS Tracker for macOS
 
-**Read before installing.** Automatic case status polling requires a separately approved USCIS production Case Status API. The app has no authorized automatic access to the two internal myUSCIS JSON endpoints. Their data, including internal Event Codes and Silent Updates, is available to the app through manual import of account responses. Entering a receipt number only registers the case locally until you connect a data source.
+**Read before installing.** Automatic case status polling requires a separately approved USCIS production Case Status API. Account responses, including internal Event Codes and Silent Updates, reach the app through a user-initiated local import. Entering a receipt number registers the case locally.
 
 A native SwiftUI app for locally tracking your own I-485, I-765, and I-131 case history. Unchanged snapshots update the UI with Python rules. On compatible Macs, changed snapshots can be analyzed with local Qwen. After a local report is ready, you can explicitly preview and send a redacted summary for an optional ChatGPT second opinion.
 
@@ -34,10 +34,22 @@ git -C ~/uscis-tracker pull --ff-only
 
 Intel Macs and lower-memory Macs retain the Python rules and UI. The MLX model is skipped on those machines. The installer requires no Homebrew, Python package installation, API keys, or administrator elevation. The one-time Apple toolchain prompt is possible when the tools are missing.
 
+## Refresh your cases from Safari
+
+Install or update USCIS Tracker from this checkout on macOS 15 or later. Open **Overview** and select **添加案件…**. Enter your own receipt number, which consists of three letters and ten digits, and repeat for each case you want to track. Use the receipt numbers for cases that you can view in your own myUSCIS account. The script reads the list saved by the app on your Mac.
+
+Sign in to myUSCIS in Safari and leave the signed-in window open. Run this command from a Terminal window in the project folder:
+
+```sh
+/bin/zsh ./USCIS-Links-and-Save-v2.command
+```
+
+If macOS asks whether Terminal can control Safari, choose **Allow**. Each registered case opens two tabs, one for details and one for status. Once all responses are valid, the command saves a single TXT on your Desktop, closes the tabs it opened, and imports the same batch into **Overview**. Only run the command when you want to refresh your cases. The Desktop export contains your case data and belongs in local storage.
+
 ## Data and access
 
 - Data lives in `~/Library/Application Support/USCIS Tracker/`. Configurations, JSON archives, databases, benchmarks, mail files, and credentials are excluded from the repository.
-- Account-internal USCIS responses are accepted only through manual import. Automatic case status polling uses separately approved production API access. No browser session or password is collected.
+- Account-internal USCIS responses can be imported from a file or through the Safari command you run yourself. Safari manages the login session. Automatic case status polling uses separately approved production API access.
 - Optional ChatGPT review uses official OAuth and the signed-in user's plan. It sends only the previewed summary after a separate click. Local report text, exact timestamps, identities, and raw USCIS data are excluded.
 - Case queries and local AI use separate macOS LaunchAgents. Closing the app does not stop the registered jobs. With a start time falling during sleep, launchd can run the task after wake.
 - Read [the Chinese usage guide](USCIS-Tracker-Guide.md) for configuration, data paths, uninstall, and the synthetic model benchmark.

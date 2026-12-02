@@ -6,6 +6,14 @@
 <key>CFBundleName</key><string>USCIS Tracker</string>
 <key>CFBundleDisplayName</key><string>USCIS Tracker</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleURLTypes</key>
+<array>
+    <dict>
+        <key>CFBundleURLName</key><string>com.chuxuanfu.uscis-tracker.overview</string>
+        <key>CFBundleTypeRole</key><string>Viewer</string>
+        <key>CFBundleURLSchemes</key><array><string>uscis-tracker</string></array>
+    </dict>
+</array>
 <key>CFBundleShortVersionString</key><string>1.5</string>
 <key>CFBundleVersion</key><string>6</string>
 <key>CFBundleIconFile</key><string>Tracker</string>

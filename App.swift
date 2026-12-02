@@ -88,6 +88,7 @@ enum UpdateMode {
 }
 
 let publicStatusURL = URL(string: "https://egov.uscis.gov/")!
+let overviewURL = "uscis-tracker://overview"
 
 struct BridgeResult: Sendable {
     let stdout: Data
@@ -150,6 +151,7 @@ final class Model: ObservableObject {
     @Published var toast = ""
     @Published var importKind: String?
     private var refreshing = false
+    private var refreshAgain = false
 
     func invoke(_ args: [String], setup: Bool = false, input: Data? = nil) async -> Record? {
         let result = await Task.detached(priority: .utility) { bridge(args, setup: setup, input: input) }.value
@@ -166,17 +168,23 @@ final class Model: ObservableObject {
         if error.isEmpty { await refresh() }
     }
 
-    func refresh() async {
-        guard !refreshing else { return }
+    func refresh(reloadIfBusy: Bool = false) async {
+        if refreshing {
+            if reloadIfBusy { refreshAgain = true }
+            return
+        }
         refreshing = true
         defer { refreshing = false }
-        if let data = await invoke(["view", "overview"]) { overview = data }
-        if let data = await invoke(["view", "timeline"]) { timeline = data }
-        if let data = await invoke(["view", "snapshots"]) { snapshots = records(data["items"]) }
-        if let data = await invoke(["view", "reports"]) { reports = records(data["items"]) }
-        if let data = await invoke(["view", "settings"]) { settings = data }
-        readModelRuntime()
-        if let data = await invoke(["status"], setup: true) { installed = data }
+        repeat {
+            refreshAgain = false
+            if let data = await invoke(["view", "overview"]) { overview = data }
+            if let data = await invoke(["view", "timeline"]) { timeline = data }
+            if let data = await invoke(["view", "snapshots"]) { snapshots = records(data["items"]) }
+            if let data = await invoke(["view", "reports"]) { reports = records(data["items"]) }
+            if let data = await invoke(["view", "settings"]) { settings = data }
+            readModelRuntime()
+            if let data = await invoke(["status"], setup: true) { installed = data }
+        } while refreshAgain
     }
 
     func action(_ args: [String], setup: Bool = false) {
@@ -310,6 +318,12 @@ struct USCISApp: App {
         WindowGroup("USCIS Tracker", id: "main") {
             AppWindow(model: model)
                 .frame(minWidth: 820, minHeight: 560)
+                .handlesExternalEvents(preferring: [overviewURL], allowing: [overviewURL])
+                .onOpenURL { url in
+                    guard url.absoluteString == overviewURL else { return }
+                    model.page = .overview
+                    Task { await model.refresh(reloadIfBusy: true) }
+                }
                 .task {
                     await model.start()
                     while !Task.isCancelled {
@@ -322,6 +336,7 @@ struct USCISApp: App {
                 }
         }
         .defaultSize(width: 1080, height: 740)
+        .handlesExternalEvents(matching: [overviewURL])
         .commands {
             CommandMenu("Tracker") {
                 Button("立即查询") { model.action(["run"]) }.keyboardShortcut("r").disabled(!model.canQuery || model.pending)

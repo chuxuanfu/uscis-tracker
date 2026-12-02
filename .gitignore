@@ -24,3 +24,6 @@ dist/
 *.eml
 archive/
 cases.private.*
+USCIS-[0-9]*-JSON.txt
+USCIS-[0-9]*-JSON-*.txt
+USCIS-JSON-Links.html
