@@ -189,6 +189,9 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.app.run("scheduled")["outcome"], "ok")
 
     def test_restart_sleep_coalescing_timezone_dst_and_digest(self):
+        self.app.store.initialize()
+        with self.con() as con, con:
+            self.app.store.set(con, "installed", tracker.stamp(self.now))
         self.app.run("scheduled")
         self.assertEqual(self.app.run("scheduled")["outcome"], "paused-or-current")
         self.now += timedelta(hours=13)

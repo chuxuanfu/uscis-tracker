@@ -6,7 +6,7 @@
 
 1. 从 GitHub 下载 ZIP，解压后双击 **Install.command**。如果 Apple 提示安装 Command Line Tools，批准后等待同一个安装程序继续。
 2. 程序将源码克隆到 `~/uscis-tracker`，构建 App、安装到 `/Applications`，注册后台服务并打开 App。没有全局应用目录写权限时使用 `~/Applications`。兼容的 Mac 会自动安装或复用 Ollama 和模型。
-3. 在 **Settings → 案件设置** 输入收件号并点 **添加案件**。已配置正式授权 API 时，应用会查询这个号码并补齐返回的字段。没有配置时，可直接点 **导入 USCIS 案件 JSON…**，应用会自动读取文件里的表格类型和收件日期。来源缺少字段时显示为待获取。
+3. 在 **Overview** 点 **添加案件…**，输入收件号。添加后页面会显示下一步。没有正式授权 API 时，在案件卡片点 **复制号码并打开 USCIS**，然后在网页粘贴号码查询。要将案件资料存入 App 并生成分析，请点 **导入案件 JSON…**，选择本人取得的案件数据。API、邮件和模型配置位于 **Settings → 显示高级设置**。
 4. 支持 macOS 15 或更新版本。Intel 或低于 32 GiB 的 Mac 可使用 Python 规则、历史和本机界面。Qwen MLX 下载仅适用于满足内存条件的 Apple Silicon Mac。首次打开从源码构建的本机签名 App 时，macOS 可能要求确认。
 
 数据放在 `~/Library/Application Support/USCIS Tracker/`。SQLite 存放查询、导入快照、差异、通知和分析，`archive/` 存放原始 JSON 及元数据，`tracker.backup.sqlite3` 支持损坏恢复。升级与卸载后台服务均保留个人档案。

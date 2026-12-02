@@ -69,6 +69,26 @@ enum Page: String, CaseIterable, Identifiable {
     }
 }
 
+enum UpdateMode {
+    case manual, email, official
+
+    init(_ configuration: Record) {
+        if configuration["official"] is Record { self = .official }
+        else if configuration["gmail"] is Record { self = .email }
+        else { self = .manual }
+    }
+
+    var label: String {
+        switch self {
+        case .manual: "手动更新"
+        case .email: "邮件提醒"
+        case .official: "USCIS API"
+        }
+    }
+}
+
+let publicStatusURL = URL(string: "https://egov.uscis.gov/")!
+
 struct BridgeResult: Sendable {
     let stdout: Data
     let stderr: String
@@ -182,10 +202,8 @@ final class Model: ObservableObject {
         defer { pending = false }
         error = ""
         guard let answer = await invoke(["add-case"], setup: true, input: data) else { return false }
-        if let result = await invoke(["run", "--receipt", normalized]) {
-            toast = word(result["status"], fallback: word(answer["status"]))
-        }
-        await refresh()
+        toast = word(answer["status"])
+        if let data = await invoke(["view", "overview"]) { overview = data }
         return true
     }
 
@@ -232,6 +250,15 @@ final class Model: ObservableObject {
 
     var paused: Bool { overview["paused"] as? Bool ?? false }
     var workerEnabled: Bool { record(installed["com.chuxuanfu.uscis-tracker.worker"])["registered"] as? Bool ?? false }
+    var cases: [Record] { records(overview["cases"]) }
+    var updateMode: UpdateMode { UpdateMode(record(settings["settings"])) }
+    var canQuery: Bool { !cases.isEmpty && updateMode != .manual }
+    var backgroundStatus: String {
+        if updateMode == .manual { return updateMode.label }
+        if !workerEnabled { return "后台服务未启用" }
+        if paused { return "后台已暂停" }
+        return updateMode == .official ? "已安排自动查询" : "已安排邮件检查"
+    }
 }
 
 @main
@@ -270,7 +297,11 @@ struct USCISApp: App {
             guard children.first(where: { $0.key == "events" })?.mark == .same else { exit(13) }
             guard children.first(where: { $0.key == "actionRequired" })?.mark == .added else { exit(14) }
             guard tree.filtered("jurisd")?.children.count == 1 else { exit(15) }
+            guard UpdateMode(["official": NSNull(), "gmail": NSNull()]) == .manual,
+                  UpdateMode(["gmail": ["label": "test"]]) == .email,
+                  UpdateMode(["official": ["client_id": "test"], "gmail": ["label": "test"]]) == .official else { exit(16) }
             print("Native JSON tree and comparison self-test passed")
+            print("Native data source guidance self-test passed")
             exit(0)
         }
     }
@@ -293,7 +324,7 @@ struct USCISApp: App {
         .defaultSize(width: 1080, height: 740)
         .commands {
             CommandMenu("Tracker") {
-                Button("立即查询") { model.action(["run"]) }.keyboardShortcut("r")
+                Button("立即查询") { model.action(["run"]) }.keyboardShortcut("r").disabled(!model.canQuery || model.pending)
                 Button("刷新界面") { Task { await model.refresh() } }.keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }
@@ -303,8 +334,12 @@ struct USCISApp: App {
                 openWindow(id: "main")
                 NSApp.activate(ignoringOtherApps: true)
             }
-            Button("立即查询") { model.action(["run"]) }
-            Button(model.paused ? "恢复后台查询" : "暂停后台查询") { model.action([model.paused ? "resume" : "pause"]) }
+            if model.canQuery {
+                Button(model.updateMode == .email ? "检查邮件" : "立即查询") { model.action(["run"]) }.disabled(model.pending)
+                Button(model.paused ? "恢复后台任务" : "暂停后台任务") { model.action([model.paused ? "resume" : "pause"]) }
+            } else {
+                Button("在 USCIS 官网上查状态") { NSWorkspace.shared.open(publicStatusURL) }
+            }
             Divider()
             Button("退出界面") { NSApp.terminate(nil) }.keyboardShortcut("q")
         }
@@ -315,6 +350,7 @@ struct AppWindow: View {
     @ObservedObject var model: Model
     @LocalState private var importer = false
     @LocalState private var confirmUninstall = false
+    @LocalState private var adding = false
 
     var body: some View {
         NavigationSplitView {
@@ -325,9 +361,9 @@ struct AppWindow: View {
             .navigationSplitViewColumnWidth(min: 170, ideal: 188, max: 245)
             .safeAreaInset(edge: .bottom) {
                 HStack(spacing: 7) {
-                    Circle().fill(model.workerEnabled && !model.paused ? Color.green : Color.secondary)
+                    Circle().fill(model.canQuery && model.workerEnabled && !model.paused ? Color.green : Color.secondary)
                         .frame(width: 7, height: 7)
-                    Text(model.paused ? "查询已暂停" : model.workerEnabled ? "后台服务已注册" : "后台服务未注册")
+                    Text(model.backgroundStatus)
                         .font(.caption)
                     Spacer()
                 }.foregroundStyle(.secondary).padding(.horizontal, 15).padding(.vertical, 10)
@@ -335,11 +371,11 @@ struct AppWindow: View {
         } detail: {
             Group {
                 switch model.page ?? .overview {
-                case .overview: OverviewPage(model: model)
+                case .overview: OverviewPage(model: model, addCase: showAddCase)
                 case .timeline: TimelinePage(data: model.timeline)
                 case .explorer: ExplorerPage(model: model)
                 case .analysis: ReportsPage(model: model)
-                case .settings: SettingsPage(model: model, uninstall: { confirmUninstall = true })
+                case .settings: SettingsPage(model: model, addCase: showAddCase, uninstall: { confirmUninstall = true })
                 }
             }
             .navigationTitle((model.page ?? .overview).rawValue)
@@ -374,8 +410,11 @@ struct AppWindow: View {
                         Button("JSON · 正式 Case Status API") { choose("official") }
                         Button("USCIS 邮件 (.eml)") { choose("mail") }
                     }
-                    Button("立即查询", systemImage: "arrow.clockwise") { model.action(["run"]) }
-                        .disabled(model.pending)
+                    if model.canQuery {
+                        Button(model.updateMode == .email ? "检查邮件" : "立即查询", systemImage: "arrow.clockwise") {
+                            model.action(["run"])
+                        }.disabled(model.pending)
+                    }
                 }
             }
         }
@@ -388,6 +427,17 @@ struct AppWindow: View {
         }
         .onChange(of: model.importKind) { _, value in if value != nil { importer = true } }
         .onChange(of: importer) { _, value in if !value { model.importKind = nil } }
+        .sheet(isPresented: $adding) {
+            AddCaseSheet(model: model) { receipt in
+                adding = false
+                model.page = .overview
+                if model.updateMode == .official {
+                    model.action(["run", "--receipt", receipt])
+                } else {
+                    Task { await model.refresh() }
+                }
+            }
+        }
         .confirmationDialog("卸载后台服务？", isPresented: $confirmUninstall, titleVisibility: .visible) {
             Button("卸载后台服务", role: .destructive) { model.action(["uninstall"], setup: true) }
         } message: {
@@ -399,42 +449,54 @@ struct AppWindow: View {
         model.importKind = kind
         importer = true
     }
+
+    func showAddCase() {
+        model.error = ""
+        adding = true
+    }
 }
 
 struct OverviewPage: View {
     @ObservedObject var model: Model
+    var addCase: () -> Void
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("案件概览").font(.largeTitle.weight(.semibold))
-                        Label("下一次计划查询 · " + (model.paused ? "暂停" : timestamp(model.overview["next"])), systemImage: "calendar")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                        if !model.cases.isEmpty {
+                            Label(model.backgroundStatus, systemImage: "clock")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
-                    Button("打开 USCIS", systemImage: "arrow.up.right.square") {
-                        if let url = URL(string: "https://myaccount.uscis.gov/") { NSWorkspace.shared.open(url) }
+                    if !model.cases.isEmpty {
+                        Button("添加案件…", systemImage: "plus", action: addCase).disabled(model.pending)
                     }
                 }
-                if records(model.overview["cases"]).isEmpty {
-                    Button("添加案件…", systemImage: "plus") { model.page = .settings }
-                        .buttonStyle(.borderedProminent)
-                }
-                if !model.workerEnabled {
-                    Button("安装后台服务与登录启动", systemImage: "gear.badge.checkmark") { model.page = .settings }
-                        .buttonStyle(.borderedProminent)
+                if model.overview.isEmpty {
+                    ProgressView()
+                } else if model.cases.isEmpty {
+                    ContentUnavailableView {
+                        Label("添加你的第一个案件", systemImage: "tray")
+                    } description: {
+                        Text("准备好 USCIS 收件号即可。")
+                    } actions: {
+                        Button("添加案件…", action: addCase).buttonStyle(.borderedProminent).disabled(model.pending)
+                    }.frame(maxWidth: .infinity, minHeight: 260)
+                } else {
+                    updateGuide
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 233), spacing: 14)], alignment: .leading, spacing: 14) {
-                    ForEach(records(model.overview["cases"]), id: \.receiptKey) { data in
-                        CaseCard(data: data)
+                    ForEach(model.cases, id: \.receiptKey) { data in
+                        CaseCard(data: data, showWebCheck: model.updateMode != .official)
                     }
                 }
-                GroupBox("最近通知") {
-                    let notifications = records(model.overview["alerts"])
-                    if notifications.isEmpty {
-                        Text("暂无通知").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
+                let notifications = records(model.overview["alerts"])
+                if !notifications.isEmpty {
+                    GroupBox("最近通知") {
                         ForEach(notifications, id: \.recordID) { row in
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(word(row["title"])).font(.headline)
@@ -448,6 +510,46 @@ struct OverviewPage: View {
             }.padding(24)
         }
     }
+
+    private var updateGuide: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                if model.updateMode == .official {
+                    Text("通过 USCIS API 更新").font(.headline)
+                    if model.workerEnabled && !model.paused {
+                        Text("下次计划查询 · " + timestamp(model.overview["next"])).foregroundStyle(.secondary)
+                    } else {
+                        Text(model.paused ? "后台查询已暂停。你仍可立即查询。" : "可立即查询，或在 Settings 启用后台查询。")
+                            .foregroundStyle(.secondary)
+                    }
+                    if records(model.settings["health"]).contains(where: { row in
+                        word(row["source"]).hasPrefix("official/") && ["authentication", "forbidden"].contains(word(row["status"]))
+                    }) {
+                        Text("USCIS API 需要检查凭据或权限。请查看 Settings 的高级设置。").foregroundStyle(.orange)
+                    }
+                    Button("立即查询", systemImage: "arrow.clockwise") { model.action(["run"]) }
+                        .buttonStyle(.borderedProminent).disabled(model.pending)
+                    if model.cases.contains(where: { !($0["status"] is String) }) {
+                        Link("去 USCIS 官网查询", destination: publicStatusURL)
+                    }
+                } else {
+                    Text(model.cases.allSatisfy { !($0["newest"] is String) } ? "案件已添加，下一步查看状态" : "更新案件状态")
+                        .font(.headline)
+                    Text("点案件卡片上的按钮复制收件号并打开 USCIS，在网页粘贴后查询。")
+                        .foregroundStyle(.secondary)
+                    Text("目前未连接 USCIS API。要把案件数据存入 App 并生成分析，请导入本人取得的案件 JSON。")
+                        .foregroundStyle(.secondary)
+                    if model.updateMode == .email {
+                        Text("邮件来源只提供提醒。").foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button("导入案件 JSON…", systemImage: "square.and.arrow.down") { model.importKind = "auto" }.disabled(model.pending)
+                        Link("登录 myUSCIS", destination: URL(string: "https://myaccount.uscis.gov/")!)
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(5)
+        }
+    }
 }
 
 extension Dictionary where Key == String, Value == Any {
@@ -457,29 +559,40 @@ extension Dictionary where Key == String, Value == Any {
 
 struct CaseCard: View {
     let data: Record
+    let showWebCheck: Bool
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text(word(data["form"], fallback: "表格待识别")).font(.title2.weight(.semibold))
                     Spacer()
-                    if data["stale"] as? Bool == true {
+                    if data["status"] is String && data["stale"] as? Bool == true {
                         Text("待更新").font(.caption).foregroundStyle(.orange)
                     }
                 }
                 Text(word(data["receipt"])).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
-                Text(word(data["status"])).font(.headline).frame(minHeight: 38, alignment: .topLeading)
+                Text(word(data["status"], fallback: "暂无案件状态")).font(.headline)
+                    .frame(minHeight: 38, alignment: .topLeading)
                 if data["status"] is String {
                     Text(word(data["status_source"])).font(.caption).foregroundStyle(.secondary)
                 }
-                Divider()
-                metric("USCIS 收件日期", word(data["submitted"], fallback: "待获取"))
-                metric("Service Center", word(data["center"]))
-                metric("Event Code", word(data["event_code"]))
-                metric("USCIS 后台更新", timestamp(data["uscis"]))
-                metric("最近成功获取", timestamp(data["newest"]))
-                metric("账户详情获取", timestamp(data["internal_observed"]))
-                metric("距收件 / 后台更新", "\(word(data["filed_days"])) / \(word(data["updated_days"])) 天")
+                if showWebCheck {
+                    Button("复制号码并打开 USCIS", systemImage: "arrow.up.right.square") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(data.receiptKey, forType: .string)
+                        NSWorkspace.shared.open(publicStatusURL)
+                    }
+                }
+                if data["newest"] is String || data["status"] is String || data["submitted"] is String {
+                    Divider()
+                    metric("USCIS 收件日期", word(data["submitted"], fallback: "待获取"))
+                    metric("Service Center", word(data["center"]))
+                    metric("Event Code", word(data["event_code"]))
+                    metric("USCIS 后台更新", timestamp(data["uscis"]))
+                    metric("最近成功获取", timestamp(data["newest"]))
+                    metric("账户详情获取", timestamp(data["internal_observed"]))
+                    metric("距收件 / 后台更新", "\(word(data["filed_days"])) / \(word(data["updated_days"])) 天")
+                }
             }.padding(6).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -1142,69 +1255,131 @@ struct ReportsPage: View {
     }
 }
 
-struct CaseSettings: View {
+struct AddCaseSheet: View {
     @ObservedObject var model: Model
+    var added: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
     @LocalState private var receipt = ""
 
+    private var normalizedReceipt: String {
+        receipt.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
     var body: some View {
-        let cases = records(model.overview["cases"])
-        let config = record(model.settings["settings"])
-        let apiConfigured = config["official"] is Record
-        ForEach(cases, id: \.receiptKey) { item in
-            LabeledContent(item.receiptKey,
-                           value: "\(word(item["form"], fallback: "表格待识别")) · \(word(item["submitted"], fallback: "收件日期待获取"))")
-        }
-        TextField("收件号", text: $receipt, prompt: Text("3 个字母 + 10 位数字"))
-        Button("添加案件") {
-            Task {
-                if await model.addCase(receipt) { receipt = "" }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("添加 USCIS 案件").font(.title2.weight(.semibold))
+            TextField("收件号", text: $receipt, prompt: Text("3 个字母 + 10 位数字"))
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .disabled(model.pending)
+            if !model.error.isEmpty {
+                Text(model.error).font(.callout).foregroundStyle(.red)
             }
-        }.disabled(model.pending || receipt.trimmingCharacters(in: .whitespacesAndNewlines)
-            .uppercased().range(of: "^[A-Z]{3}[0-9]{10}$", options: .regularExpression) == nil)
-        Text(apiConfigured ? "添加后通过已授权 API 查询，自动补齐响应中提供的表格和收件日期。"
-                           : "添加后导入 USCIS 案件 JSON，自动补齐文件中提供的表格和收件日期。")
-            .font(.caption).foregroundStyle(.secondary)
-        Button("导入 USCIS 案件 JSON…") { model.importKind = "auto" }.disabled(model.pending)
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.pending)
+                Button("添加案件") {
+                    let number = normalizedReceipt
+                    Task { if await model.addCase(number) { added(number) } }
+                }.keyboardShortcut(.defaultAction)
+                    .disabled(model.pending || normalizedReceipt.range(of: "^[A-Z]{3}[0-9]{10}$", options: .regularExpression) == nil)
+            }
+        }
+        .padding(22)
+        .frame(width: 380)
+        .onAppear { focused = true }
+        .interactiveDismissDisabled(model.pending)
     }
 }
 
 struct SettingsPage: View {
     @ObservedObject var model: Model
+    var addCase: () -> Void
     var uninstall: () -> Void
-    @LocalState private var localAIEnabled = true
-    @LocalState private var nightQuiet = true
-    @LocalState private var power = "defer"
-    @LocalState private var context = 16384
-    @LocalState private var email = ""
-    @LocalState private var mailLabel = "USCIS-Tracker"
-    @LocalState private var client = ""
-    @LocalState private var stateURL = ""
-    @LocalState private var tokenURL = ""
-    @LocalState private var approved = false
+    @LocalState private var advanced = false
 
     var body: some View {
         Form {
-            Section("案件设置") { CaseSettings(model: model) }
+            Section("案件") {
+                ForEach(model.cases, id: \.receiptKey) { item in
+                    LabeledContent(word(item["form"], fallback: "表格待识别"), value: item.receiptKey)
+                }
+                Button("添加案件…", systemImage: "plus", action: addCase).disabled(model.pending)
+            }
+            Section("更新与通知") {
+                LabeledContent("更新方式", value: model.updateMode.label)
+                LabeledContent("后台服务", value: model.backgroundStatus)
+                if model.canQuery {
+                    if !model.workerEnabled {
+                        Button("启用后台任务") { model.action(["install"], setup: true) }.disabled(model.pending)
+                    } else {
+                        Button(model.paused ? "恢复后台任务" : "暂停后台任务") {
+                            model.action([model.paused ? "resume" : "pause"])
+                        }.disabled(model.pending)
+                    }
+                }
+                Button("允许系统通知") {
+                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+                }
+            }
+            Section {
+                Toggle("显示高级设置", isOn: $advanced).toggleStyle(.switch)
+            }
+            if advanced {
+                AdvancedSettings(model: model, uninstall: uninstall)
+            }
+        }.formStyle(.grouped)
+    }
+}
 
-            Section("后台与通知") {
+struct AdvancedSettings: View {
+    @ObservedObject var model: Model
+    var uninstall: () -> Void
+    @LocalState private var localAIEnabled: Bool
+    @LocalState private var nightQuiet: Bool
+    @LocalState private var power: String
+    @LocalState private var context: Int
+    @LocalState private var email: String
+    @LocalState private var mailLabel: String
+    @LocalState private var client: String
+    @LocalState private var stateURL: String
+    @LocalState private var tokenURL: String
+    @LocalState private var approved = false
+
+    init(model: Model, uninstall: @escaping () -> Void) {
+        self.model = model
+        self.uninstall = uninstall
+        let ai = record(model.settings["ai"])
+        _localAIEnabled = LocalState(wrappedValue: ai["enabled"] as? Bool ?? true)
+        _nightQuiet = LocalState(wrappedValue: ai["quiet"] as? Bool ?? true)
+        _power = LocalState(wrappedValue: word(ai["low_power"], fallback: "defer"))
+        _context = LocalState(wrappedValue: ai["context"] as? Int ?? 16384)
+        let settings = record(model.settings["settings"])
+        let mail = record(settings["gmail"])
+        _email = LocalState(wrappedValue: word(mail["email"], fallback: ""))
+        _mailLabel = LocalState(wrappedValue: word(mail["label"], fallback: "USCIS-Tracker"))
+        let api = record(settings["official"])
+        _client = LocalState(wrappedValue: word(api["client_id"], fallback: ""))
+        _stateURL = LocalState(wrappedValue: word(api["base_url"], fallback: ""))
+        _tokenURL = LocalState(wrappedValue: word(api["token_url"], fallback: ""))
+    }
+
+    var body: some View {
+        Group {
+            Section("后台服务与登录启动") {
                 LabeledContent("LaunchAgent", value: model.workerEnabled ? "已注册" : "未注册")
                 LabeledContent("计划", value: "Pacific Time · 每两小时整点 · 20:00 汇总")
                 Button(model.workerEnabled ? "重新注册后台与登录启动" : "安装后台与登录启动") {
                     model.action(["install"], setup: true)
                 }.disabled(model.pending)
-                Button(model.paused ? "恢复后台查询" : "暂停后台查询") {
-                    model.action([model.paused ? "resume" : "pause"])
-                }.disabled(model.pending)
-                Button("允许系统通知") {
-                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-                }
                 if model.workerEnabled { Button("卸载后台与登录启动", role: .destructive, action: uninstall) }
             }
 
             Section("USCIS 账号和 API") {
                 Text(word(model.settings["account"])).foregroundStyle(.secondary)
                 Link("打开 USCIS 登录", destination: URL(string: "https://myaccount.uscis.gov/")!)
-                Link("公开查询页面", destination: URL(string: "https://egov.uscis.gov/casestatus/landing.do")!)
+                Link("公开查询页面", destination: publicStatusURL)
                 Link("正式 Case Status API 授权", destination: URL(string: "https://developer.uscis.gov/api/case-status")!)
                 DisclosureGroup("配置已授权的生产 API") {
                     TextField("Client ID", text: $client)
@@ -1286,22 +1461,7 @@ struct SettingsPage: View {
                     }
                 }
             }
-        }.formStyle(.grouped)
-            .onAppear {
-                let ai = record(model.settings["ai"])
-                localAIEnabled = ai["enabled"] as? Bool ?? true
-                nightQuiet = ai["quiet"] as? Bool ?? true
-                power = word(ai["low_power"], fallback: "defer")
-                context = ai["context"] as? Int ?? 16384
-                let settings = record(model.settings["settings"])
-                let mail = record(settings["gmail"])
-                email = word(mail["email"], fallback: "")
-                mailLabel = word(mail["label"], fallback: "USCIS-Tracker")
-                let api = record(settings["official"])
-                client = word(api["client_id"], fallback: "")
-                stateURL = word(api["base_url"], fallback: "")
-                tokenURL = word(api["token_url"], fallback: "")
-            }
+        }
     }
 
     func controls(_ source: String, commands: [String], disabled: Bool) -> some View {

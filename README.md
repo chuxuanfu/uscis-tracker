@@ -6,7 +6,7 @@ A native SwiftUI app for monitoring your own I-485, I-765, and I-131 cases. It k
 
 1. On GitHub, choose **Code → Download ZIP**. Extract it and double-click **Install.command**.
 2. On a fresh Mac, approve Apple's Command Line Tools prompt if it appears. The installer waits for it, saves the source at `~/uscis-tracker`, and installs and opens **USCIS Tracker.app** in `/Applications`. Accounts without write access use `~/Applications`. Existing source folders and case archives are preserved.
-3. In **Settings → 案件设置**, enter your own receipt number and click **添加案件**. An approved USCIS production API is queried for that receipt when configured. Otherwise, click **导入 USCIS 案件 JSON…** to import a case response from your account. The app fills form type and received date when the response supplies them. Missing fields are shown as pending.
+3. In **Overview**, click **添加案件…** and enter your receipt number. The app shows the next step based on your data source. Without an approved production API, click the case card’s **复制号码并打开 USCIS** to check in your browser. To save a local history and generate analysis, use **导入案件 JSON…** with a response you obtained from your account. Settings groups optional API, email, and model configuration under **显示高级设置**.
 
 If Finder cannot run the downloaded script, open Terminal in the extracted directory and run:
 
