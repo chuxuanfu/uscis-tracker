@@ -1,5 +1,7 @@
 # USCIS Tracker
 
+**安装前先确认数据来源。** 要自动查询正式案件状态，需配置另行获批的 USCIS 生产 API。myUSCIS 的两个账户内部接口仅支持手动导入。内部 Event Code 和 Silent Update 的数据来自这些导入。只填收件号会在本机保存案件，接入数据来源后才会收到数据。
+
 原生 macOS App 包含 Overview、Timeline、JSON Explorer、AI Analysis 和 Settings。界面跟随系统浅色或深色外观。菜单栏可打开窗口、立即查询、暂停或恢复。退出应用后，已注册的后台 LaunchAgent 继续运行。
 
 ## 安装与验证

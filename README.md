@@ -1,6 +1,8 @@
 # USCIS Tracker for macOS
 
-A native SwiftUI app for monitoring your own I-485, I-765, and I-131 cases. It keeps case history in local SQLite. Unchanged snapshots update the UI with Python rules. On compatible Macs, changed snapshots can be analyzed with local Qwen. After a local report is ready, you can explicitly preview and send a redacted summary for an optional ChatGPT second opinion.
+**Read before installing.** Automatic case status polling requires a separately approved USCIS production Case Status API. The app has no authorized automatic access to the two internal myUSCIS JSON endpoints. Their data, including internal Event Codes and Silent Updates, is available to the app through manual import of account responses. Entering a receipt number only registers the case locally until you connect a data source.
+
+A native SwiftUI app for locally tracking your own I-485, I-765, and I-131 case history. Unchanged snapshots update the UI with Python rules. On compatible Macs, changed snapshots can be analyzed with local Qwen. After a local report is ready, you can explicitly preview and send a redacted summary for an optional ChatGPT second opinion.
 
 ## One-click setup
 

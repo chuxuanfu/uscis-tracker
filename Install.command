@@ -18,6 +18,8 @@ Double-click Install.command in Finder, or run:
 
 macOS 15 or later. Apple Silicon and Intel are supported for the tracker.
 Local Qwen requires Apple Silicon with at least 32 GiB RAM and about 24 GiB free disk.
+Automatic polling requires an approved USCIS production Case Status API.
+Internal myUSCIS JSON is available through manual import.
 HELP
 }
 
@@ -57,6 +59,11 @@ ensure_toolchain() {
     print -u2 "Apple Command Line Tools did not finish. Complete the Apple installer, then double-click this file again."
     return 1
 }
+
+if (( ! build_only )); then
+    print "Automatic case status polling requires an approved USCIS production Case Status API."
+    print "Internal myUSCIS JSON is available through manual import."
+fi
 
 ensure_toolchain
 python=/usr/bin/python3
