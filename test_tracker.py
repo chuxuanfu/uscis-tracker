@@ -119,7 +119,7 @@ class Integration(unittest.TestCase):
         report = json.loads(raw)
         self.assertEqual(len(report["snapshots"]), 3)
         self.assertEqual(report["deep"], "pending")
-        self.assertIn("三", report["local"])
+        self.assertIn("3 个案件", report["local"])
         self.assertIn("间隔 1.000 秒", report["local"])
         self.assertIn("TEST9", report["local"])
         self.assertIn("I-131", report["local"])

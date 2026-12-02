@@ -40,6 +40,7 @@ def status_category(value):
 
 def projected_packet(tracker, run_id):
     with contextlib.closing(tracker.store.open()) as con:
+        tracker.load_case_metadata(con)
         with con:
             init_ai(con)
         ready = con.execute("""SELECT 1 FROM deep_reports d JOIN runs r ON r.id=d.run_id
@@ -94,9 +95,11 @@ def projected_packet(tracker, run_id):
 
     for receipt, case in tracker.cases.items():
         form = case["form"]
-        if form not in SAFE_FORMS:
-            raise ReviewError("当前案件类型不在支持脱敏复核的表格中。")
         archive = history[receipt]
+        if form is None and not archive["observations"]:
+            continue
+        if form not in SAFE_FORMS:
+            raise ReviewError("请先通过 USCIS JSON 确认案件表格，再开始 ChatGPT 复核。")
         entry = {"form": form, "历史有效快照数": archive["observations"], "当前简表": [], "变更": []}
         for source, (snapshot_id, _, data) in archive["latest"].items():
             if source not in DATA_SOURCES:

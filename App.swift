@@ -174,17 +174,17 @@ final class Model: ObservableObject {
         }
     }
 
-    func addCase(_ form: String, receipt: String, filed: String) async -> Bool {
+    func addCase(_ receipt: String) async -> Bool {
+        let normalized = receipt.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !pending, previewDataPath == nil,
-              let data = try? JSONSerialization.data(withJSONObject: [
-                "form": form, "receipt": receipt.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
-                "submitted": filed.trimmingCharacters(in: .whitespacesAndNewlines)
-              ]) else { return false }
+              let data = try? JSONSerialization.data(withJSONObject: ["receipt": normalized]) else { return false }
         pending = true
         defer { pending = false }
         error = ""
         guard let answer = await invoke(["add-case"], setup: true, input: data) else { return false }
-        toast = word(answer["status"])
+        if let result = await invoke(["run", "--receipt", normalized]) {
+            toast = word(result["status"], fallback: word(answer["status"]))
+        }
         await refresh()
         return true
     }
@@ -461,7 +461,7 @@ struct CaseCard: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(word(data["form"])).font(.title2.weight(.semibold))
+                    Text(word(data["form"], fallback: "表格待识别")).font(.title2.weight(.semibold))
                     Spacer()
                     if data["stale"] as? Bool == true {
                         Text("待更新").font(.caption).foregroundStyle(.orange)
@@ -469,8 +469,11 @@ struct CaseCard: View {
                 }
                 Text(word(data["receipt"])).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
                 Text(word(data["status"])).font(.headline).frame(minHeight: 38, alignment: .topLeading)
-                Text(word(data["status_source"])).font(.caption).foregroundStyle(.secondary)
+                if data["status"] is String {
+                    Text(word(data["status_source"])).font(.caption).foregroundStyle(.secondary)
+                }
                 Divider()
+                metric("USCIS 收件日期", word(data["submitted"], fallback: "待获取"))
                 metric("Service Center", word(data["center"]))
                 metric("Event Code", word(data["event_code"]))
                 metric("USCIS 后台更新", timestamp(data["uscis"]))
@@ -491,16 +494,19 @@ struct CaseCard: View {
 
 struct TimelinePage: View {
     let data: Record
-    @LocalState private var form = "I-485"
+    @LocalState private var receipt: String?
     var body: some View {
-        let selected = records(data["cases"]).first { word($0["form"]) == form }
+        let cases = records(data["cases"])
+        let selected = cases.first { $0.receiptKey == receipt } ?? cases.first
+        let selection = Binding(get: { selected?.receiptKey ?? "" }, set: { receipt = $0 })
         VStack(alignment: .leading, spacing: 14) {
-            Picker("案件", selection: $form) {
-                ForEach(records(data["cases"]), id: \.receiptKey) { row in
-                    let type = word(row["form"])
-                    Text(type).tag(type)
+            if !cases.isEmpty {
+                Picker("案件", selection: selection) {
+                    ForEach(cases, id: \.receiptKey) { row in
+                        Text("\(word(row["form"], fallback: "表格待识别")) · \(row.receiptKey)").tag(row.receiptKey)
+                    }
                 }
-            }.pickerStyle(.segmented).frame(maxWidth: 420)
+            }
             List {
                 Section("USCIS 事件与历史参考") {
                     let rows = records(selected?["events"]).sorted { word($0["at"]) > word($1["at"]) }
@@ -1138,27 +1144,27 @@ struct ReportsPage: View {
 
 struct CaseSettings: View {
     @ObservedObject var model: Model
-    @LocalState private var form = "I-485"
     @LocalState private var receipt = ""
-    @LocalState private var filed = ""
 
     var body: some View {
         let cases = records(model.overview["cases"])
+        let config = record(model.settings["settings"])
+        let apiConfigured = config["official"] is Record
         ForEach(cases, id: \.receiptKey) { item in
-            LabeledContent(word(item["form"]), value: word(item["receipt"]))
+            LabeledContent(item.receiptKey,
+                           value: "\(word(item["form"], fallback: "表格待识别")) · \(word(item["submitted"], fallback: "收件日期待获取"))")
         }
-        Picker("表格", selection: $form) {
-            ForEach(["I-485","I-765","I-131"], id: \.self) { Text($0).tag($0) }
-        }
-        TextField("收件号", text: $receipt)
-        TextField("收件日期（YYYY-MM-DD）", text: $filed)
+        TextField("收件号", text: $receipt, prompt: Text("3 个字母 + 10 位数字"))
         Button("添加案件") {
             Task {
-                if await model.addCase(form, receipt: receipt, filed: filed) {
-                    receipt = ""; filed = ""
-                }
+                if await model.addCase(receipt) { receipt = "" }
             }
-        }.disabled(model.pending || receipt.isEmpty || filed.isEmpty)
+        }.disabled(model.pending || receipt.trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased().range(of: "^[A-Z]{3}[0-9]{10}$", options: .regularExpression) == nil)
+        Text(apiConfigured ? "添加后通过已授权 API 查询，自动补齐响应中提供的表格和收件日期。"
+                           : "添加后导入 USCIS 案件 JSON，自动补齐文件中提供的表格和收件日期。")
+            .font(.caption).foregroundStyle(.secondary)
+        Button("导入 USCIS 案件 JSON…") { model.importKind = "auto" }.disabled(model.pending)
     }
 }
 

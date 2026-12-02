@@ -25,6 +25,7 @@ EVENT = object_schema({name: OPTIONAL_TEXT for name in (
 ACCOUNT = object_schema({
     **{name: OPTIONAL_TEXT for name in (
         "receiptNumber", "receipt_number", "formType", "form_type", "updatedAt", "updatedAtTimestamp",
+        "submissionDate", "submissionTimestamp",
         "eventCode", "currentActionCode", "currentActionCodeDate", "statusTitle", "statusText",
         "jurisdiction", "jurisdictionDescription",
     )},

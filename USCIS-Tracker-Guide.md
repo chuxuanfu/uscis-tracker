@@ -6,7 +6,7 @@
 
 1. 从 GitHub 下载 ZIP，解压后双击 **Install.command**。如果 Apple 提示安装 Command Line Tools，批准后等待同一个安装程序继续。
 2. 程序将源码克隆到 `~/uscis-tracker`，构建 App、安装到 `/Applications`，注册后台服务并打开 App。没有全局应用目录写权限时使用 `~/Applications`。兼容的 Mac 会自动安装或复用 Ollama 和模型。
-3. 在 **Settings → 案件设置** 添加本人的 I-485、I-765 或 I-131。发布包初始为空。可在 **Settings** 点 **允许系统通知**，并按需要配置授权的查询来源。
+3. 在 **Settings → 案件设置** 输入收件号并点 **添加案件**。已配置正式授权 API 时，应用会查询这个号码并补齐返回的字段。没有配置时，可直接点 **导入 USCIS 案件 JSON…**，应用会自动读取文件里的表格类型和收件日期。来源缺少字段时显示为待获取。
 4. 支持 macOS 15 或更新版本。Intel 或低于 32 GiB 的 Mac 可使用 Python 规则、历史和本机界面。Qwen MLX 下载仅适用于满足内存条件的 Apple Silicon Mac。首次打开从源码构建的本机签名 App 时，macOS 可能要求确认。
 
 数据放在 `~/Library/Application Support/USCIS Tracker/`。SQLite 存放查询、导入快照、差异、通知和分析，`archive/` 存放原始 JSON 及元数据，`tracker.backup.sqlite3` 支持损坏恢复。升级与卸载后台服务均保留个人档案。
@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | myUSCIS 账户详情 `/account/case-service/api/cases/{receiptNumber}` | 仅导入本人已合法取得的案件响应 | 账户提供的事件、时间戳、通知和标志等 |
 | myUSCIS 账户状态 `/account/case-service/api/case_status/{receiptNumber}` | 仅导入本人已合法取得的案件响应 | 账户提供的状态、动作代码和管辖字段等 |
-| USCIS Torch Case Status API | 生产授权与钥匙串配置完成后 | 授权响应中的正式状态及可用历史 |
+| USCIS Torch Case Status API | 生产授权与钥匙串配置完成后 | 授权响应中的正式状态、可用历史及表格类型、收件日期等字段 |
 | 公开 Case Status Online | 在浏览器手动查 | 网站提供的案件状态 |
 | USCIS 案件邮件 | 配置本机读取专用 Gmail 标签后 | 经筛选、可归类的邮件提示。邮件没有收件号时显示案件未标明 |
 

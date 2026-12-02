@@ -6,7 +6,7 @@ A native SwiftUI app for monitoring your own I-485, I-765, and I-131 cases. It k
 
 1. On GitHub, choose **Code → Download ZIP**. Extract it and double-click **Install.command**.
 2. On a fresh Mac, approve Apple's Command Line Tools prompt if it appears. The installer waits for it, saves the source at `~/uscis-tracker`, and installs and opens **USCIS Tracker.app** in `/Applications`. Accounts without write access use `~/Applications`. Existing source folders and case archives are preserved.
-3. In **Settings → 案件设置**, enter your own form, receipt number, and received date. The distribution starts with an empty case list. Import case responses you obtained from your account, or enable an approved USCIS production API or a dedicated Gmail label.
+3. In **Settings → 案件设置**, enter your own receipt number and click **添加案件**. An approved USCIS production API is queried for that receipt when configured. Otherwise, click **导入 USCIS 案件 JSON…** to import a case response from your account. The app fills form type and received date when the response supplies them. Missing fields are shown as pending.
 
 If Finder cannot run the downloaded script, open Terminal in the extracted directory and run:
 
@@ -15,6 +15,13 @@ If Finder cannot run the downloaded script, open Terminal in the extracted direc
 ```
 
 The installer reuses a compatible Ollama and existing model files when available. On eligible Macs it fetches the official signed Ollama build and `qwen3.8:27b-mlx` when needed. The model is about 18 GB. Use `/bin/zsh Install.command --skip-model` to install the app without downloading the model. Running the installer again can complete an interrupted download. macOS may require confirmation before opening an app built with a local signature.
+
+To upgrade an existing installation, quit the app, then update and rebuild from your checkout:
+
+```sh
+git -C ~/uscis-tracker pull --ff-only
+/bin/zsh ~/uscis-tracker/Install.command --skip-model
+```
 
 | Requirements | Support |
 | --- | --- |

@@ -128,12 +128,12 @@ def local_report(con, cases, path, entries):
     known_codes = set()
     recent_times = []
     lines = ["证据与处理范围"]
-    lines.append(f"扫描三个案件的历史基线、全部 {sum(case['observations'] for case in history.values())} 份成功快照及对应字段变化。")
+    lines.append(f"扫描 {len(cases)} 个案件的历史基线，以及全部 {sum(case['observations'] for case in history.values())} 份成功快照和字段变化。")
     for item in entries:
         receipt = item["receipt"]
         report = item["analysis"]
         case = cases[receipt]
-        lines.extend(["", f"{case['form']} · {item['source']}", f"比较依据：{report['comparison']}。"])
+        lines.extend(["", f"{case['form'] or '表格待识别'} · {item['source']}", f"比较依据：{report['comparison']}。"])
         primary_times = report["times"]
         if primary_times:
             for changed_at in primary_times:
@@ -173,7 +173,7 @@ def local_report(con, cases, path, entries):
         entry = kb[code]
         lines.append(f"{code}｜{entry['confidence']}｜{entry['scope']}：{entry['meaning']}")
         lines.extend(ref["url"] for ref in entry["sources"] if ref.get("url"))
-    lines.extend(["", "三个案件的阶段与时间线"])
+    lines.extend(["", "已添加案件的阶段与时间线"])
     all_times = defaultdict(set)
     for receipt, engine in history.items():
         for row in [*engine["events"].values(), *engine["references"]]:
@@ -186,7 +186,7 @@ def local_report(con, cases, path, entries):
         relevant = [row for row in engine["latest"].values() if row[2].get("statusTitle")]
         status = max(relevant, key=lambda row: (row[1], row[0]))[2].get("statusTitle") if relevant else cases[receipt]["baseline"].get("statusTitle")
         category = classify_status(status) or "状态标题未细分审理环节"
-        lines.append(f"{cases[receipt]['form']}：{status or '无状态'}；{category}。"
+        lines.append(f"{cases[receipt]['form'] or '表格待识别'}：{status or '无状态'}；{category}。"
                      f"{engine['observations']} 份快照，{len(engine['fields'])} 个顶层字段，"
                      f"{len(engine['changes'])} 次带记录的状态或字段观察。")
     pairs = set()
@@ -205,7 +205,7 @@ def local_report(con, cases, path, entries):
             lines.append(f"{a[0]} {a[2]} {pt_text(a[1])} ↔ {b[0]} {b[2]} {pt_text(b[1])}，间隔 {gap:.3f} 秒。")
         lines.append("时间接近支持同步写入、批处理或同一业务流程等假设。原因及审批结果仍需正式资料。")
     else:
-        lines.append("本轮可精确换算的事件与另两案的已知事件未检出三分钟内相邻记录。")
+        lines.append("本轮未检出三分钟内相邻的跨案件事件。")
     lines.extend(["", "异常、范围与下一步", OBSERVATION,
                   "后台延迟、机构字段变化或静默更新本身无法推断审批期限。缺少同期账号数据时，后台字段可能已经变化。"])
     return "\n".join(lines)
@@ -284,7 +284,7 @@ def prompt_for(packet, context):
         sections.append(f'{ref["id"]} | {ref["kind"]} | {ref["date"]} | {ref["confidence"]} | {ref["title"]} | {ref["body"]}')
     sections.append("以下是经确定性程序验证的变化和时间关联摘要：")
     sections.append(bounded(packet["rule_summary"], 3200 if context == 8192 else 5200))
-    sections.append("证据按案件提供，可能省略较早的细节。历史计数基于全部本地记录。")
+    sections.append("证据按案件提供，可能省略较早的细节。历史计数基于全部本地记录。表格未识别的案件无需填写 stages，禁止猜测其表格。")
     remaining = budget - len("\n".join(sections).encode())
     per_case = max(1400, remaining // max(1, len(cases)))
     used = set()
@@ -326,8 +326,8 @@ def structured_result(raw, packet, seen_observations):
             if key == "confirmed_facts" and not set(entry["refs"]).intersection(seen_observations):
                 raise ValueError("事实段缺少快照证据。")
     forms = {row["form"] for row in model_document["stages"]}
-    if forms != {case["form"] for case in packet["cases"]}:
-        raise ValueError("阶段分析未覆盖所有已配置案件。")
+    if forms != {case["form"] for case in packet["cases"] if case["form"] is not None}:
+        raise ValueError("阶段分析未覆盖所有已识别的表格类型。")
     return {"assessment": model_document, "evidence": {
         key: value for key, value in packet["observations"].items() if key in seen_observations
     }}
@@ -353,6 +353,7 @@ def process_deep(tracker, requested=None, *, automatic=None):
         except BlockingIOError:
             return {"status": "另一次深度分析正在运行"}
         with contextlib.closing(store.open()) as con:
+            tracker.load_case_metadata(con)
             with con:
                 init_ai(con)
             config = settings(store.get(con, "ai"))

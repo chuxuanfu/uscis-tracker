@@ -127,11 +127,12 @@ def validate_cases(rows):
         baseline = row.get("baseline", {})
         if not isinstance(receipt, str) or not re.fullmatch(r"[A-Z]{3}[0-9]{10}", receipt) or receipt in result:
             raise ValueError("请输入三个字母加十个数字的收件号，每个收件号只能添加一次。")
-        if not isinstance(form, str) or form not in SUPPORTED_FORMS or not isinstance(baseline, dict):
+        if (form is not None and (not isinstance(form, str) or form not in SUPPORTED_FORMS)) or not isinstance(baseline, dict):
             raise ValueError("案件表格或历史基线格式无效。")
-        if not isinstance(submitted, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", submitted):
-            raise ValueError("收件日期格式为 YYYY-MM-DD。")
-        date.fromisoformat(submitted)
+        if submitted is not None:
+            if not isinstance(submitted, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", submitted):
+                raise ValueError("收件日期格式为 YYYY-MM-DD。")
+            date.fromisoformat(submitted)
         result[receipt] = {"receipt": receipt, "form": form, "submitted": submitted, "baseline": baseline}
     return result
 
@@ -205,6 +206,27 @@ def account_body(payload, source):
     return body
 
 
+def received_date(body, source):
+    fields = ("submittedDate",) if source == "official" else ("submissionDate", "submissionTimestamp")
+    for field in fields:
+        value = body.get(field)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        value = value.strip()
+        try:
+            if len(value) == 10:
+                return date.fromisoformat(value).isoformat()
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+        except ValueError:
+            if source == "official":
+                for layout in ("%m-%d-%Y %H:%M:%S", "%m-%d-%Y"):
+                    try:
+                        return datetime.strptime(value, layout).date().isoformat()
+                    except ValueError:
+                        continue
+    return None
+
+
 def prepare_snapshot(raw, source, cases, receipt=None):
     payload = load_json(raw)
     if source not in DATA_SOURCES or not isinstance(payload, dict):
@@ -225,7 +247,8 @@ def prepare_snapshot(raw, source, cases, receipt=None):
     if receipt not in cases or (source == "official" and embedded is None):
         raise ValueError("需要确认 JSON 所属案件。")
     form = body.get("formType") or body.get("form_type")
-    if form and form != cases[receipt]["form"]:
+    expected_form = cases[receipt]["form"]
+    if form and expected_form and form.strip().upper() != expected_form:
         raise ValueError("JSON 表格类型与收件号不一致。")
     if source == "official":
         normalized = {name: body[key] for name, key in OFFICIAL_FIELDS.items() if key in body}
@@ -240,7 +263,14 @@ def prepare_snapshot(raw, source, cases, receipt=None):
             raise ValueError("events 不是数组。")
         extra = {key: value for key, value in body.items() if key not in ACCOUNT_KEYS}
     normalized.update(extra)
-    return receipt, canonical(normalized)
+    metadata = {}
+    # Learn identity fields only from a response that identifies this receipt.
+    if embedded:
+        if form and (form := form.strip().upper()) in SUPPORTED_FORMS:
+            metadata["form"] = form
+        if submitted := received_date(body, source):
+            metadata["submitted"] = submitted
+    return receipt, canonical(normalized), metadata
 
 
 def current_code(data):
@@ -713,11 +743,18 @@ def short(value, limit=135):
 class Tracker:
     def __init__(self, data_path, case_path, notify_fn=notify, clock=utcnow, official_factory=Official, mail_fn=gmail_batch):
         self.store = Store(data_path)
-        self.cases = cases_from(case_path)
+        self.configured_cases = cases_from(case_path)
+        self.cases = {receipt: dict(case) for receipt, case in self.configured_cases.items()}
         self.notify_fn = notify_fn
         self.clock = clock
         self.official_factory = official_factory
         self.mail_fn = mail_fn
+
+    def load_case_metadata(self, con):
+        saved = self.store.get(con, "case_metadata", {})
+        for receipt, case in self.configured_cases.items():
+            learned = saved.get(receipt, {})
+            self.cases[receipt] = dict(case, **{key: value for key, value in learned.items() if case[key] is None})
 
     def flush_notices(self, con):
         rows = con.execute("SELECT id,title,body FROM notifications WHERE delivered=0 ORDER BY id LIMIT 25").fetchall()
@@ -732,7 +769,7 @@ class Tracker:
                            (now, now, reason, "{}")).lastrowid
 
     def capture(self, con, run, raw, source, now, receipt=None, acquired=None):
-        receipt, current = prepare_snapshot(raw, source, self.cases, receipt)
+        receipt, current, metadata = prepare_snapshot(raw, source, self.cases, receipt)
         previous = con.execute("SELECT normalized,acquired,analysis FROM snapshots WHERE receipt=? AND source=? ORDER BY id DESC LIMIT 1",
                                (receipt, source)).fetchone()
         if previous:
@@ -751,6 +788,13 @@ class Tracker:
         row_id = con.execute(
             "INSERT INTO snapshots(run_id,receipt,source,acquired,stored,raw,normalized,diff,analysis) VALUES(?,?,?,?,?,?,?,?,?)",
             (run, receipt, source, acquired or now, now, raw, dump(current), dump(changes), dump(report))).lastrowid
+        case = self.cases[receipt]
+        learned = {key: value for key, value in metadata.items() if case[key] is None}
+        if learned:
+            saved = self.store.get(con, "case_metadata", {})
+            saved[receipt] = saved.get(receipt, {}) | learned
+            self.store.set(con, "case_metadata", saved)
+            case.update(learned)
         return {"id": row_id, "receipt": receipt, "source": source, "diff": changes, "analysis": report}
 
     def add_mail(self, con, run, message, now):
@@ -759,7 +803,7 @@ class Tracker:
             key = uid + (receipt or "unassigned")
             if con.execute("INSERT OR IGNORE INTO mail_events VALUES(?,?,?,?,?,?,?)",
                            (key, run, receipt, now, sent, sender, category)).rowcount:
-                label = self.cases[receipt]["form"] if receipt else "案件未标明"
+                label = (self.cases[receipt]["form"] or "表格待识别") if receipt else "案件未标明"
                 self.store.notice(con, run, "mail", "USCIS 邮件提醒",
                                   f"{label} · {category} · 邮件时间 {pt_text(sent)}。前往 USCIS 核对。", now)
 
@@ -821,7 +865,7 @@ class Tracker:
                 stale = " · 过期" if aged or (health and health["status"] != "ok") else ""
             else:
                 stale = " · 历史基线"
-            summaries.append(f"{case['form']} {status}{stale}")
+            summaries.append(f"{case['form'] or '表格待识别'} {status}{stale}")
         self.store.notice(con, run, "daily", "USCIS 每日汇总", " · ".join(summaries), now)
         self.store.set(con, "last_digest", stamp(due))
 
@@ -847,7 +891,7 @@ class Tracker:
             flags = report["flags"]
             if not flags:
                 continue
-            form = self.cases[item["receipt"]]["form"]
+            form = self.cases[item["receipt"]]["form"] or "表格待识别"
             display_changes = "；".join(
                 f"{'.'.join(change['path'])}: {short(change.get('before', '∅'))} → {short(change.get('after', '∅'))}"
                 for change in sorted(changes, key=lambda change: change["path"][0] not in ACCOUNT_KEYS)[:4])
@@ -867,22 +911,27 @@ class Tracker:
         con.execute("UPDATE runs SET finished=?,report=? WHERE id=?", (stamp(self.clock()), dump(report), run))
         return route
 
-    def run(self, reason="manual", imports=(), messages=()):
+    def run(self, reason="manual", imports=(), messages=(), only_receipt=None):
         if not self.cases and reason in {"manual", "scheduled"}:
             return {"outcome": "no-cases", "status": "请先在设置中添加案件。"}
+        if only_receipt is not None and only_receipt not in self.cases:
+            raise ValueError("请先添加要查询的收件号。")
         now_dt = self.clock()
         now = stamp(now_dt)
         manual = reason == "manual"
         scheduled = reason == "scheduled"
         imports = [(raw, source, receipt, acquired) for raw, source, receipt, acquired in imports]
         for raw, source, receipt, acquired in imports:
-            prepare_snapshot(raw, source, self.cases, receipt)
+            prepare_snapshot(raw, source, self.configured_cases, receipt)
             parsed = dated(acquired)
             if acquired and (parsed is None or parsed > now_dt + timedelta(minutes=5)):
                 raise ValueError("获取时间需为带时区的 ISO 8601 时间，且不得晚于当前时间。")
         with self.store.lock():
             self.store.initialize()
             with contextlib.closing(self.store.open()) as con:
+                self.load_case_metadata(con)
+                if only_receipt is not None and not self.store.get(con, "official"):
+                    return {"outcome": "no-source", "status": "案件已添加。导入 USCIS JSON 后会补齐相应字段。"}
                 slot = stamp(next_or_latest_slot(now_dt))
                 if scheduled and (self.store.get(con, "paused", False) or self.store.get(con, "last_slot") == slot):
                     return {"outcome": "paused-or-current"}
@@ -903,22 +952,40 @@ class Tracker:
                     for message in messages:
                         self.add_mail(con, run, message, now)
                     if reason in {"manual", "scheduled"}:
-                        results = self.poll(con, run, entries, now, now_dt, manual)
+                        results = self.poll(con, run, entries, now, now_dt, manual, only_receipt)
                     route = self.finalize_run(con, run, reason, now, entries, results, digest_due)
                 self.flush_notices(con)
                 self.store.persist(con)
-                return {"outcome": "ok", "run": run, "snapshots": len(entries), "sources": results,
-                        "analysis_route": route}
+                result = {"outcome": "ok", "run": run, "snapshots": len(entries), "sources": results, "analysis_route": route}
+                if only_receipt is not None:
+                    case = self.cases[only_receipt]
+                    if not entries:
+                        result["status"] = "案件已添加。官方 API 暂未返回结果，可查看来源状态或导入 JSON。"
+                    elif case["form"] and case["submitted"]:
+                        result["status"] = "案件已添加，已读取表格类型和收件日期。"
+                    else:
+                        result["status"] = "案件已添加。已保存官方状态，缺失字段可通过导入 USCIS JSON 补齐。"
+                return result
 
-    def poll(self, con, run, entries, now, now_dt, manual):
+    def poll(self, con, run, entries, now, now_dt, manual, only_receipt=None):
         results = {}
         config = self.store.get(con, "official")
         if config:
             fetcher = self.official_factory(config)
             global_block = None
-            for receipt in self.cases:
+            receipts = (only_receipt,) if only_receipt is not None else self.cases
+            if only_receipt is not None:
+                # Adding a receipt must also honor source-wide failures recorded by previous runs.
+                blocked = con.execute("""
+                    SELECT 1 FROM health WHERE source LIKE 'official/%' AND
+                    (status IN ('authentication','forbidden') OR (status IN ('limited','network') AND retry_at > ?))
+                    LIMIT 1
+                """, (now,)).fetchone()
+                if blocked:
+                    return {f"official/{only_receipt}": "waiting"}
+            for receipt in receipts:
                 name = f"official/{receipt}"
-                if not self.should_poll(con, name, now_dt, manual):
+                if not self.should_poll(con, name, now_dt, manual and only_receipt is None):
                     results[name] = "waiting"
                     continue
                 error = global_block
@@ -941,6 +1008,8 @@ class Tracker:
                 results[name] = error.state if error else "ok"
         else:
             results["official"] = "未配置授权生产 API"
+        if only_receipt is not None:
+            return results
         config = self.store.get(con, "gmail")
         if config and self.should_poll(con, "gmail", now_dt, manual):
             try:
@@ -989,6 +1058,7 @@ def view(tracker, panel, snapshot=None):
     store = tracker.store
     from intelligence import init_ai, knowledge, build_history
     with contextlib.closing(store.open()) as con:
+        tracker.load_case_metadata(con)
         if panel == "overview":
             now = tracker.clock()
             rows = []
@@ -1015,8 +1085,9 @@ def view(tracker, panel, snapshot=None):
                              now - dated(status_row["acquired"]) > timedelta(hours=4))
                 sources = [{key: row[key] for key in ("id", "source", "acquired", "stored")} for row in snapshots]
                 selection = next((json.loads(row["normalized"]) for row in snapshots if row["source"] == "account-detail"), {})
-                rows.append(dict(receipt=receipt, form=case["form"], submitted=case["submitted"],
-                                 filed_days=(now.astimezone(PT).date() - date.fromisoformat(case["submitted"])).days,
+                submitted = case["submitted"]
+                rows.append(dict(receipt=receipt, form=case["form"], submitted=submitted,
+                                 filed_days=(now.astimezone(PT).date() - date.fromisoformat(submitted)).days if submitted else None,
                                  updated_days=update_days, uscis=uscis, newest=newest, stale=stale, sources=sources,
                                  status_observed=status_row["acquired"] if status_row else None,
                                  internal_observed=detail_row["acquired"] if detail_row else None,
@@ -1121,6 +1192,7 @@ def parser():
     sub = arg.add_subparsers(dest="action", required=True)
     run = sub.add_parser("run")
     run.add_argument("--scheduled", action="store_true")
+    run.add_argument("--receipt", help="Manually check just this registered receipt through the authorized API")
     run.add_argument("--no-ai", action="store_true")
     snap = sub.add_parser("import")
     snap.add_argument("files", nargs="+", type=Path)
@@ -1281,8 +1353,10 @@ def cli():
         return tracker.run("mail-import", messages=matches)
     else:
         scheduled = args.scheduled
-        deliveries = mail_inbox(tracker)
-        result = tracker.run("scheduled" if scheduled else "manual", messages=deliveries)
+        if scheduled and args.receipt:
+            raise ValueError("指定收件号只适用于立即查询。")
+        deliveries = () if args.receipt else mail_inbox(tracker)
+        result = tracker.run("scheduled" if scheduled else "manual", messages=deliveries, only_receipt=args.receipt)
     if result["outcome"] == "ok" and not args.no_ai:
         # The independent AI LaunchAgent watches this marker. Keep checking and reading apart from inference.
         if result.get("analysis_route") == "local":
