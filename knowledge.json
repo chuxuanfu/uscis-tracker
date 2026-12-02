@@ -1,0 +1,35 @@
+{
+  "IAF": {
+    "meaning": "此代码可见于社区示例中的初始记录，精确定义未由官方公开核实。",
+    "confidence": "低",
+    "scope": "myUSCIS 账户内部事件；适用范围未核实",
+    "sources": [
+      {
+        "kind": "第三方实现观察",
+        "url": "https://github.com/itsericqiu/uscis-caselens/blob/main/docs/API-SCHEMA.md"
+      }
+    ]
+  },
+  "FTA0": {
+    "meaning": "第三方报告把该代码与指纹阶段并列。单凭该代码无法确认背景调查、审理完成或批准。",
+    "confidence": "低",
+    "scope": "myUSCIS 事件或当前动作代码；不得跨表格推断正式结果",
+    "sources": [
+      {
+        "kind": "第三方案例观察",
+        "url": "https://www.lawfully.com/community/posts/helpful-tip-for-anyone-tracking-your-uscis-case-bu7FEr-T151uILaC1Qn7RQ"
+      }
+    ]
+  },
+  "IMAG": {
+    "meaning": "未找到公开的官方代码释义。应结合案件正式状态和原始通知。",
+    "confidence": "未核实",
+    "scope": "myUSCIS 账户内部事件",
+    "sources": [
+      {
+        "kind": "USCIS 公开状态入口",
+        "url": "https://egov.uscis.gov/casestatus/landing.do"
+      }
+    ]
+  }
+}
