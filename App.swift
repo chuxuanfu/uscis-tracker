@@ -1417,7 +1417,7 @@ struct AdvancedSettings: View {
             }
 
             Section("本地深度分析") {
-                LabeledContent("模型", value: word(model.modelInfo["name"], fallback: "qwen3.8:27b-mlx"))
+                LabeledContent("模型", value: word(model.modelInfo["name"], fallback: "qwen4:35b-a3b-nvfp4"))
                 LabeledContent("量化", value: word(model.modelInfo["quantization"]))
                 LabeledContent("模型文件", value: memorySize(model.modelInfo["bytes"]))
                 LabeledContent("推理状态", value: model.modelRuntime["running"] as? Bool == true ?

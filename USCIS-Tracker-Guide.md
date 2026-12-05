@@ -9,7 +9,7 @@
 1. 从 GitHub 下载 ZIP，解压后双击 **Install.command**。如果 Apple 提示安装 Command Line Tools，批准后等待同一个安装程序继续。
 2. 程序将源码克隆到 `~/uscis-tracker`，构建 App、安装到 `/Applications`，注册后台服务并打开 App。没有全局应用目录写权限时使用 `~/Applications`。兼容的 Mac 会自动安装或复用 Ollama 和模型。
 3. 在 **Overview** 点 **添加案件…**，输入收件号。添加后页面会显示下一步。没有正式授权 API 时，在案件卡片点 **复制号码并打开 USCIS**，然后在网页粘贴号码查询。要将案件资料存入 App 并生成分析，请点 **导入案件 JSON…**，选择本人取得的案件数据。API、邮件和模型配置位于 **Settings → 显示高级设置**。
-4. 支持 macOS 15 或更新版本。Intel 或低于 32 GiB 的 Mac 可使用 Python 规则、历史和本机界面。Qwen MLX 下载仅适用于满足内存条件的 Apple Silicon Mac。首次打开从源码构建的本机签名 App 时，macOS 可能要求确认。
+4. 支持 macOS 15 或更新版本。Intel 或低于 48 GiB 的 Mac 可使用 Python 规则、历史和本机界面。Qwen MLX 下载仅适用于满足内存条件的 Apple Silicon Mac。首次打开从源码构建的本机签名 App 时，macOS 可能要求确认。
 
 数据放在 `~/Library/Application Support/USCIS Tracker/`。SQLite 存放查询、导入快照、差异、通知和分析，`archive/` 存放原始 JSON 及元数据，`tracker.backup.sqlite3` 支持损坏恢复。升级与卸载后台服务均保留个人档案。
 
@@ -58,22 +58,22 @@ python3 "/Applications/USCIS Tracker.app/Contents/Resources/setup_tracker.py" un
 
 ## 本机模型与资源
 
-新版固定使用 `qwen3.8:27b-mlx`。官方 MLX 标签与 `27b-nvfp4` 指向相同的约 18 GB 模型。它使用 4-bit 系列混合精度。Settings 在模型下载后读取实际文件尺寸及可用的量化元数据。本机已有 Ollama 时使用现有程序与模型缓存。自动检查只使用 Python 与本机 Qwen，不消耗 ChatGPT 套餐用量。AI Analysis 另有手动 ChatGPT 复核，使用你正式授权的 ChatGPT 套餐。
+新版固定使用 `qwen4:35b-a3b-nvfp4`。使用官方 Qwen4 35B-A3B 的约 36 GB NVFP4 MLX 模型；现有 Qwen3.8 模型不删除。Settings 在模型下载后读取实际文件尺寸及可用的量化元数据。本机已有 Ollama 时使用现有程序与模型缓存。自动检查只使用 Python 与本机 Qwen，不消耗 ChatGPT 套餐用量。AI Analysis 另有手动 ChatGPT 复核，使用你正式授权的 ChatGPT 套餐。
 
 安装器默认准备本地模型。若已单独打开 Ollama，可以在 Terminal 手动运行下面的命令。下载成功后退出独立的 Ollama App，让 Tracker 管理本机端口。下载只从官方模型库取得公开权重。
 
 ```sh
-/usr/local/bin/ollama pull qwen3.8:27b-mlx
+/bin/zsh Install.command
 ```
 
-Tracker 启动短寿命、仅监听 `127.0.0.1:11434` 的 Ollama 实例。启用 `OLLAMA_NO_CLOUD=1`，同时最多加载一个模型、接受一个推理任务。若已有独立服务占用 11434，分析进入等待状态。每次请求使用 `keep_alive: 0`，结束后通过 `/api/ps` 检查卸载，并停止 Tracker 启动的服务。默认 16,384 tokens 上下文和 2,048 tokens 输出上限。低功耗精简配置使用 8,192 / 1,200 tokens。高内存压力时自动延后或中止，模型异常退出的自动尝试总数最多三次。夜间静音默认按 Pacific Time 22:00–07:00 推迟自动推理。手动触发仍遵守内存门槛，macOS 低电量时使用精简配置。
+Tracker 启动短寿命、仅监听 `127.0.0.1:11448` 的 Ollama 实例。启用 `OLLAMA_NO_CLOUD=1`，同时最多加载一个模型、接受一个推理任务。端口 11448 专供 Tracker，普通 Ollama 可继续使用 11434。每次请求使用 `keep_alive: 0`，结束后通过 `/api/ps` 检查卸载，并停止 Tracker 启动的服务。默认 16,384 tokens 上下文和 2,048 tokens 输出上限。低功耗精简配置使用 8,192 / 1,200 tokens。高内存压力时自动延后或中止，模型异常退出的自动尝试总数最多三次。夜间静音默认按 Pacific Time 22:00–07:00 推迟自动推理。手动触发仍遵守内存门槛，macOS 低电量时使用精简配置。
 
 每次获取 JSON 后由 Python 验证所用字段的 Schema，保留可识别的未来字段，并完成字段级差异、增删事件、时区换算、Silent Update 与三案的时间关联。AI 获取受上下文限制的相关 JSON 和历史摘录。所有原文与完整差异仍在本机。知识库以 SQLite FTS5 检索已存的 USCIS 文件摘要、字段观察、Event Code 和低置信度社区示例。在 Settings 可导入经本人核对的本地知识库条目。条目记录日期、出处、可信度及适用范围。
 
 本机模型输出按 JSON Schema 约束，并再次验证来源编号。分析界面将模型的事实归纳、可能机制、阶段、后续影响、疑点、行动和不确定性分开显示。从同一页面可查看确定性的字段前后值、历史版本和本次生成的时间、吞吐、tokens、模型与进程内存。官方材料未验证的内部代码保持待证，时间接近只能描述相关性。
 
-- [Ollama 模型标签](https://ollama.com/library/qwen3.8:27b-mlx)
-- [相同摘要的 NVFP4 标签](https://ollama.com/library/qwen3.8:27b-nvfp4)
+- [Ollama 模型标签](https://ollama.com/library/qwen4:35b-a3b-nvfp4)
+- [Ollama 0.40.21 发布说明](https://github.com/ollama/ollama/releases/tag/v0.40.21)
 - [Ollama Local API](https://docs.ollama.com/api/chat)
 - [本机模式与云功能](https://docs.ollama.com/faq)
 - [Apple launchd 唤醒行为](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/ScheduledJobs.html)

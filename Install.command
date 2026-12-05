@@ -17,7 +17,7 @@ Double-click Install.command in Finder, or run:
   /bin/zsh Install.command --build-only /path/to/output
 
 macOS 15 or later. Apple Silicon and Intel are supported for the tracker.
-Local Qwen requires Apple Silicon with at least 32 GiB RAM and about 24 GiB free disk.
+Local Qwen requires Apple Silicon with at least 48 GiB RAM and about 45 GiB free disk.
 Automatic polling requires an approved USCIS production Case Status API.
 Internal myUSCIS JSON is available through manual import.
 HELP

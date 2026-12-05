@@ -113,7 +113,7 @@ def run(args):
                 except BlockingIOError:
                     raise InferenceError("busy", "USCIS Tracker 正在推理。") from None
             if not host["installed"]:
-                raise InferenceError("missing_model", "未安装 qwen3.8:27b-mlx。")
+                raise InferenceError("missing_model", "未安装 qwen4:35b-a3b-nvfp4。")
             if probe_port():
                 raise InferenceError("busy", "退出独立的 Ollama 服务后再运行，Tracker 会自管本机服务。")
             before = memory_sample()

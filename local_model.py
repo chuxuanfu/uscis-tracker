@@ -5,7 +5,7 @@ import ctypes
 import errno
 import hashlib
 from functools import lru_cache
-import http.client
+from http import client as http_client
 import json
 import os
 from pathlib import Path
@@ -20,12 +20,13 @@ import time
 from schemas import REPORT
 from tracker import HOME_DATA, PT, atomic_write, dump, stamp, utcnow
 
-MODEL = "qwen3.8:27b-mlx"
-HOST, PORT = "127.0.0.1", 11434
+MODEL = "qwen4:35b-a3b-nvfp4"
+HOST, PORT = "127.0.0.1", 11448
 GIB = 2**30
 WINDOWS = (8192, 16384)
 DEFAULTS = {"enabled": True, "quiet": True, "low_power": "defer", "context": 16384, "max_output": 2048}
 OLLAMA_PATHS = (
+    str(Path.home() / ".local/opt/qwen4-ollama-0.40.21/ollama"),
     str(HOME_DATA / "Runtime/Ollama.app/Contents/Resources/ollama"),
     "/Applications/Ollama.app/Contents/Resources/ollama",
     str(Path.home() / "Applications/Ollama.app/Contents/Resources/ollama"),
@@ -38,7 +39,7 @@ def mlx_supported(total_bytes=None):
         return False
     if total_bytes is None:
         total_bytes = memory_sample()["total_bytes"]
-    return isinstance(total_bytes, int) and total_bytes >= 32 * GIB
+    return isinstance(total_bytes, int) and total_bytes >= 48 * GIB
 
 
 
@@ -116,9 +117,9 @@ def low_power():
 
 def model_inventory():
     path = Path(os.environ.get("OLLAMA_MODELS", str(Path.home() / ".ollama/models"))).expanduser()
-    manifest = next((path / "manifests" / registry / "library/qwen3.8/27b-mlx"
+    manifest = next((path / "manifests" / registry / "library/qwen4/35b-a3b-nvfp4"
                      for registry in ("registry.ollama.ai", "registry.ollama.com", "ollama.com")
-                     if (path / "manifests" / registry / "library/qwen3.8/27b-mlx").is_file()), None)
+                     if (path / "manifests" / registry / "library/qwen4/35b-a3b-nvfp4").is_file()), None)
     info = {"name": MODEL, "installed": False, "bytes": None, "quantization": "4-bit 系列（待本机核实）",
             "format": "MLX / safetensors", "model_path": str(path)}
     if not manifest:
@@ -199,7 +200,7 @@ def policy(config, *, automatic, when=None):
 
 def connection(method, path, payload=None, timeout=2):
     # A fixed loopback TCP peer. HTTPConnection does not use proxies or follow redirects.
-    http = http.client.HTTPConnection(HOST, PORT, timeout=timeout)
+    http = http_client.HTTPConnection(HOST, PORT, timeout=timeout)
     try:
         http.request(method, path, body=None if payload is None else dump(payload).encode(),
                      headers={"Accept": "application/json", "Content-Type": "application/json"})
@@ -227,14 +228,14 @@ def probe_port():
             return True
     except OSError as error:
         if isinstance(error, PermissionError) or error.errno in {errno.EPERM, errno.EACCES}:
-            raise InferenceError("loopback_denied", "当前执行会话禁止访问 127.0.0.1:11434。") from None
+            raise InferenceError("loopback_denied", "当前执行会话禁止访问 127.0.0.1:11448。") from None
         if error.errno == errno.ECONNREFUSED:
             return False
         raise InferenceError("loopback", "无法检查临时 Ollama 本机端口。") from None
 
 
 def owned_listener(pid):
-    output = command(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-iTCP:11434", "-sTCP:LISTEN", "-Fn"])
+    output = command(["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-iTCP:11448", "-sTCP:LISTEN", "-Fn"])
     return f"n{HOST}:{PORT}" in output.splitlines()
 
 
@@ -299,7 +300,7 @@ class Ollama:
     def __enter__(self):
         memory = memory_sample()
         if not mlx_supported(memory["total_bytes"]):
-            raise InferenceError("unsupported_hardware", "本地 Qwen MLX 需要 Apple Silicon 和至少 32 GiB 统一内存。")
+            raise InferenceError("unsupported_hardware", "本地 Qwen MLX 需要 Apple Silicon 和至少 48 GiB 统一内存。")
         self.info = model_inventory()
         if not self.info["installed"]:
             raise InferenceError("missing_model", self.info.get("error", f"本机尚未安装 {MODEL}。"))
@@ -308,7 +309,7 @@ class Ollama:
         if not binary:
             raise InferenceError("missing_ollama", "没有找到本机 Ollama。")
         if probe_port():
-            raise InferenceError("busy", "11434 已被另一服务占用。请先退出独立的 Ollama App 或服务。")
+            raise InferenceError("busy", "11448 已被另一服务占用。请等待现有 Tracker 推理完成。")
         started = time.monotonic()
         environment = {key: os.environ[key] for key in ("HOME", "USER", "PATH", "TMPDIR", "LANG") if key in os.environ}
         environment.update({
@@ -334,7 +335,7 @@ class Ollama:
                         if self.version:
                             self.cold_service_s = round(time.monotonic() - started, 3)
                             return self
-                    except (OSError, http.client.HTTPException, ValueError, InferenceError):
+                    except (OSError, http_client.HTTPException, ValueError, InferenceError):
                         pass
                 time.sleep(.3)
             raise InferenceError("launch", "本机 Ollama 未启动，或无法确认服务监听仅在本机。")
@@ -401,7 +402,7 @@ class Ollama:
                     return
                 try:
                     load = local_json("/api/ps", timeout=.6).get("models") or []
-                except (OSError, http.client.HTTPException, ValueError, InferenceError):
+                except (OSError, http_client.HTTPException, ValueError, InferenceError):
                     pass
                 model_row = next((row for row in load if row.get("name") == MODEL or row.get("model") == MODEL), {})
                 metrics["host_peak_used_proxy_bytes"] = greater(metrics["host_peak_used_proxy_bytes"], memory_peak)
@@ -447,7 +448,7 @@ class Ollama:
         except InferenceError:
             if not cancellation:
                 raise
-        except (OSError, http.client.HTTPException, ValueError) as error:
+        except (OSError, http_client.HTTPException, ValueError) as error:
             if not cancellation:
                 raise InferenceError("interrupted", f"本机推理连接中断（{type(error).__name__}）。") from None
         finally:
@@ -470,7 +471,7 @@ class Ollama:
         for _ in range(20):
             try:
                 resident = local_json("/api/ps", timeout=.7).get("models") or []
-            except (OSError, http.client.HTTPException, ValueError, InferenceError):
+            except (OSError, http_client.HTTPException, ValueError, InferenceError):
                 resident = None
             if resident == []:
                 break

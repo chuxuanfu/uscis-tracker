@@ -17,12 +17,12 @@ from urllib.request import ProxyHandler, build_opener
 from local_model import GIB, HOST, MODEL, OLLAMA_PATHS, command, mlx_supported, model_inventory
 from tracker import HOME_DATA
 
-OLLAMA_VERSION = (0, 40, 19)
-OLLAMA_ZIP = "https://github.com/ollama/ollama/releases/download/v0.40.19/Ollama-darwin.zip"
-OLLAMA_SHA256 = "86ece905ada3d389e182426a77ac7dc4311c654ce578810be1a7fdfa9b9a3ef0"
+OLLAMA_VERSION = (0, 40, 21)
+OLLAMA_ZIP = "https://github.com/ollama/ollama/releases/download/v0.40.21/Ollama-darwin.zip"
+OLLAMA_SHA256 = "b5e12ce96e2d391271a1561d03a486b91691e96fd32d232c20d638fcdb509077"
 OLLAMA_SIGNER = 'identifier "com.electron.ollama" and anchor apple generic and certificate leaf[subject.OU] = "3MU9H2V9Y9"'
 RUNTIME = HOME_DATA / "Runtime"
-MIN_DOWNLOAD_SPACE = 24 * GIB
+MIN_DOWNLOAD_SPACE = 45 * GIB
 
 
 def supported_runtime(binary):
@@ -105,7 +105,7 @@ def main():
     parser.add_argument("--check", action="store_true", help="Report eligibility without installing or downloading.")
     args = parser.parse_args()
     if not mlx_supported():
-        print("Qwen MLX needs Apple Silicon and 32 GiB RAM. Tracker will use its Python rules.")
+        print("Qwen MLX needs Apple Silicon and 48 GiB RAM. Tracker will use its Python rules.")
         return
     model = model_inventory()
     if args.check:
@@ -114,13 +114,13 @@ def main():
     destination = Path(model["model_path"])
     storage = next(path for path in (destination, *destination.parents) if path.is_dir())
     if not model["installed"] and shutil.disk_usage(storage).free < MIN_DOWNLOAD_SPACE:
-        raise RuntimeError("Free at least 24 GiB in the Ollama model volume for the installation.")
+        raise RuntimeError("Free at least 45 GiB in the Ollama model volume for the installation.")
     binary = install_runtime()
     if model["installed"]:
         print("Reusing the existing Qwen model cache.", flush=True)
     else:
         destination.mkdir(parents=True, exist_ok=True, mode=0o700)
-        print(f"Downloading {MODEL} (about 18 GB). This can take a while.", flush=True)
+        print(f"Downloading {MODEL} (about 36 GB). This can take a while.", flush=True)
         pull_model(binary, destination)
         if not model_inventory()["installed"]:
             raise RuntimeError("The model download did not pass the local manifest check.")

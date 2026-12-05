@@ -16,7 +16,7 @@ If Finder cannot run the downloaded script, open Terminal in the extracted direc
 /bin/zsh Install.command
 ```
 
-The installer reuses a compatible Ollama and existing model files when available. On eligible Macs it fetches the official signed Ollama build and `qwen3.8:27b-mlx` when needed. The model is about 18 GB. Use `/bin/zsh Install.command --skip-model` to install the app without downloading the model. Running the installer again can complete an interrupted download. macOS may require confirmation before opening an app built with a local signature.
+The installer reuses a compatible Ollama and existing model files when available. On eligible Macs it fetches the official signed Ollama build and `qwen4:35b-a3b-nvfp4` when needed. The model is about 36 GB. Use `/bin/zsh Install.command --skip-model` to install the app without downloading the model. Running the installer again can complete an interrupted download. macOS may require confirmation before opening an app built with a local signature.
 
 To upgrade an existing installation, quit the app, then update and rebuild from your checkout:
 
@@ -28,7 +28,7 @@ git -C ~/uscis-tracker pull --ff-only
 | Requirements | Support |
 | --- | --- |
 | Native app, import, history, data comparison | macOS 15+, Apple Silicon or Intel |
-| Local Qwen MLX | Apple Silicon, at least 32 GiB unified memory and approximately 24 GiB free for the download |
+| Local Qwen MLX | Apple Silicon, at least 48 GiB unified memory and approximately 45 GiB free for the download |
 | Optional ChatGPT second opinion | A completed local report, a separate confirmation for each send, and an eligible ChatGPT account |
 | USCIS and Gmail integrations | The account holder's own authorization and setup |
 
